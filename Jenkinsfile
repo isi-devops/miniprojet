@@ -98,23 +98,25 @@ pipeline {
         // ==========================================
         // 5. HADOLINT
         // ==========================================
-        stage('Hadolint') {
-            steps {
-                sh '''
-                    set -e
+        
+stage('Hadolint') {
+    steps {
+        sh '''
+            set -e
 
-                    echo "Analyse du Dockerfile avec Hadolint..."
+            echo "Analyse du Dockerfile avec Hadolint..."
 
-                    docker run --rm -i hadolint/hadolint \
-                        --failure-threshold warning \
-                        --format json - \
-                        < Dockerfile \
-                        > hadolint-report.json
+            docker run --rm -i hadolint/hadolint \
+                hadolint \
+                --failure-threshold warning \
+                --format json - \
+                < Dockerfile \
+                > hadolint-report.json
 
-                    echo "Analyse Hadolint terminée."
-                '''
-            }
-        }
+            echo "Analyse Hadolint terminée."
+        '''
+    }
+}
 
         // ==========================================
         // 6. DOCKER BUILD
