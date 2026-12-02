@@ -2,6 +2,11 @@
 # Utilise une image Python légère
 FROM python:3.12-slim
 
+# Met à jour les packages système et corrige libzstd1
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade libzstd1 \
+    && rm -rf /var/lib/apt/lists/*
+    
 # Définit le répertoire de travail
 WORKDIR /app
 
