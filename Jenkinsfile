@@ -12,6 +12,10 @@ pipeline {
     TRIVY_SEVERITY = 'HIGH,CRITICAL'
     // Cache Trivy partagé entre les builds (volume Docker nommé)
     TRIVY_CACHE = 'trivy-cache'
+
+    DOCKERHUB_REPO = 'oussemaaarifet/calculator'
+    VPS_CONTAINER  = 'calculator'
+    VPS_USER       = 'deploy'
   }
 
   stages {
@@ -136,6 +140,61 @@ pipeline {
                   ${FULL_IMAGE}
             '''
           }
+          
+stage('Deploy to OVH VPS') {
+    when {
+        branch 'main'
+    }
+
+    steps {
+        withCredentials([
+            sshUserPrivateKey(
+                credentialsId: 'ovh-vps-ssh',
+                keyFileVariable: 'SSH_KEY',
+                usernameVariable: 'SSH_USER'
+            ),
+            string(
+                credentialsId: 'ovh-vps-host',
+                variable: 'VPS_HOST'
+            )
+        ]) {
+            sh '''
+                set -e
+
+                echo "Connexion à la VPS OVH..."
+
+                # Vérifier que la clé SSH est autorisée
+                ssh -i "$SSH_KEY" \
+                    -o BatchMode=yes \
+                    -o StrictHostKeyChecking=yes \
+                    "$SSH_USER@$VPS_HOST" \
+                    "
+                    set -e
+
+                    echo 'Téléchargement de la nouvelle image...'
+
+                    docker pull $DOCKERHUB_REPO:$IMAGE_TAG
+
+                    echo 'Arrêt de l ancien conteneur...'
+
+                    docker rm -f $VPS_CONTAINER || true
+
+                    echo 'Démarrage du nouveau conteneur...'
+
+                    docker run -d \
+                        --name $VPS_CONTAINER \
+                        --restart unless-stopped \
+                        $DOCKERHUB_REPO:$IMAGE_TAG
+
+                    echo 'Déploiement terminé.'
+
+                    docker ps --filter name=$VPS_CONTAINER
+                    "
+            '''
+        }
+    }
+}
+
         }
 
         stage('Grype - second avis CVE') {
@@ -169,20 +228,44 @@ pipeline {
       }
     }
 
-    // ---------- Push (à activer quand vous avez un registry) ----------
-    // stage('Push Image') {
-    //   when { branch 'main' }
-    //   steps {
-    //     withCredentials([usernamePassword(credentialsId: 'registry-creds',
-    //                      usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
-    //       sh '''
-    //         echo "$REG_PASS" | docker login registry.example.com -u "$REG_USER" --password-stdin
-    //         docker tag  ${FULL_IMAGE} registry.example.com/${FULL_IMAGE}
-    //         docker push registry.example.com/${FULL_IMAGE}
-    //       '''
-    //     }
-    //   }
-    // }
+    
+stage('Push Docker Hub') {
+    when {
+        branch 'main'
+    }
+    steps {
+        withCredentials([
+            usernamePassword(
+                credentialsId: 'dockerhub-credentials',
+                usernameVariable: 'DOCKER_USER',
+                passwordVariable: 'DOCKER_TOKEN'
+            )
+        ]) {
+            sh '''
+                set -e
+
+                echo "$DOCKER_TOKEN" | docker login \
+                    -u "$DOCKER_USER" \
+                    --password-stdin
+
+                # Tag versionné
+                docker tag "$FULL_IMAGE" \
+                    "$DOCKERHUB_REPO:$IMAGE_TAG"
+
+                # Tag latest
+                docker tag "$FULL_IMAGE" \
+                    "$DOCKERHUB_REPO:latest"
+
+                # Publication
+                docker push "$DOCKERHUB_REPO:$IMAGE_TAG"
+                docker push "$DOCKERHUB_REPO:latest"
+
+                docker logout
+            '''
+        }
+    }
+}
+
   }
 
   post {
