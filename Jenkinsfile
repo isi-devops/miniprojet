@@ -258,6 +258,10 @@ pipeline {
                     string(
                         credentialsId: 'ovh-vps-host',
                         variable: 'VPS_HOST'
+                    ),
+                    file(
+                        credentialsId: 'ovh-vps-known-hosts',
+                        variable: 'KNOWN_HOSTS'
                     )
                 ]) {
                     sh '''
@@ -268,6 +272,7 @@ pipeline {
                         ssh -i "$SSH_KEY" \
                             -o BatchMode=yes \
                             -o StrictHostKeyChecking=yes \
+                            -o UserKnownHostsFile="$KNOWN_HOSTS" \
                             "$SSH_USER@$VPS_HOST" \
                             "DOCKERHUB_REPO='$DOCKERHUB_REPO' \
                              IMAGE_TAG='$IMAGE_TAG' \
