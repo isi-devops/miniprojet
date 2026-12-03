@@ -21,11 +21,3 @@ class Calculator:
         if b == 0:
             raise ValueError("Division par zéro impossible")
         return a / b
-
-
-if __name__ == "__main__":
-    calc = Calculator()
-    print("Addition :", calc.add(10, 5))
-    print("Soustraction :", calc.subtract(10, 5))
-    print("Multiplication :", calc.multiply(10, 5))
-    print("Division :", calc.divide(10, 5))
