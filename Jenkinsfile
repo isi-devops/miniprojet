@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -22,6 +21,13 @@ pipeline {
 
         // Nom du conteneur sur le VPS
         VPS_CONTAINER = 'calculator'
+
+        // Port de l'application dans le conteneur / port exposé sur la VPS
+        APP_PORT  = '8000'
+        HOST_PORT = '80'
+
+        // Image Python utilisée pour les tests
+        PYTHON_IMAGE = 'python:3.12-slim'
     }
 
     stages {
@@ -50,6 +56,7 @@ pipeline {
                         returnStdout: true
                     ).trim()
 
+                    env.SAFE_BRANCH = safeBranch
                     env.IMAGE_TAG = "${safeBranch}-${BUILD_NUMBER}-${shortSha}"
                     env.FULL_IMAGE = "${DOCKERHUB_REPO}:${IMAGE_TAG}"
 
@@ -61,23 +68,57 @@ pipeline {
         }
 
         // ==========================================
-        // 3. SONARQUBE ANALYSIS
+        // 3. TESTS UNITAIRES + COUVERTURE
+        // ==========================================
+        // Le code est envoyé au conteneur Python via un flux tar (stdin),
+        // ce qui évite les problèmes de montage de volume quand Jenkins
+        // tourne lui-même dans un conteneur avec le socket Docker de l'hôte.
+        stage('Unit Tests') {
+            steps {
+                sh '''
+                    set -e
+
+                    echo "Exécution des tests unitaires avec couverture..."
+
+                    rm -f coverage.xml
+
+                    tar --exclude=./.git --exclude=./.venv --exclude=./__pycache__ -cf - . \
+                    | docker run --rm -i "$PYTHON_IMAGE" sh -c '
+                        set -e
+                        mkdir /src && cd /src && tar -xf -
+                        pip install --quiet --no-cache-dir --root-user-action=ignore \
+                            -r requirements-dev.txt >&2
+                        python -m pytest -v --cov=. --cov-report=term --cov-report=xml:coverage.xml >&2
+                        cat coverage.xml
+                    ' > coverage.xml
+
+                    # Chemin du conteneur (/src) -> chemin du workspace Jenkins
+                    sed -i "s#<source>/src</source>#<source>${WORKSPACE}</source>#" coverage.xml
+
+                    echo "Tests OK - rapport de couverture : coverage.xml"
+                '''
+            }
+        }
+
+        // ==========================================
+        // 4. SONARQUBE ANALYSIS
         // ==========================================
         stage('Sonar Analysis') {
             steps {
                 script {
-                    def safeBranch = (env.BRANCH_NAME ?: 'main')
-                        .toLowerCase()
-                        .replaceAll(/[^a-z0-9-]/, '-')
-
                     def scannerHome = tool 'SonarScanner'
 
                     withSonarQubeEnv('sonarqube') {
                         sh """
                             ${scannerHome}/bin/sonar-scanner \
-                                -Dsonar.projectKey=calculator-${safeBranch} \
-                                -Dsonar.projectName=calculator-${safeBranch} \
-                                -Dsonar.sources=.
+                                -Dsonar.projectKey=calculator-${SAFE_BRANCH} \
+                                -Dsonar.projectName=calculator-${SAFE_BRANCH} \
+                                -Dsonar.sources=. \
+                                -Dsonar.tests=. \
+                                -Dsonar.test.inclusions=test_*.py \
+                                -Dsonar.exclusions=.venv/**,**/__pycache__/**,test_*.py,static/**,*.json,*.xml \
+                                -Dsonar.python.version=3.12 \
+                                -Dsonar.python.coverage.reportPaths=coverage.xml
                         """
                     }
                 }
@@ -85,7 +126,7 @@ pipeline {
         }
 
         // ==========================================
-        // 4. QUALITY GATE
+        // 5. QUALITY GATE
         // ==========================================
         stage('Quality Gate') {
             steps {
@@ -96,30 +137,29 @@ pipeline {
         }
 
         // ==========================================
-        // 5. HADOLINT
+        // 6. HADOLINT
         // ==========================================
-        
-stage('Hadolint') {
-    steps {
-        sh '''
-            set -e
+        stage('Hadolint') {
+            steps {
+                sh '''
+                    set -e
 
-            echo "Analyse du Dockerfile avec Hadolint..."
+                    echo "Analyse du Dockerfile avec Hadolint..."
 
-            docker run --rm -i hadolint/hadolint \
-                hadolint \
-                --failure-threshold warning \
-                --format json - \
-                < Dockerfile \
-                > hadolint-report.json
+                    docker run --rm -i hadolint/hadolint \
+                        hadolint \
+                        --failure-threshold warning \
+                        --format json - \
+                        < Dockerfile \
+                        > hadolint-report.json
 
-            echo "Analyse Hadolint terminée."
-        '''
-    }
-}
+                    echo "Analyse Hadolint terminée."
+                '''
+            }
+        }
 
         // ==========================================
-        // 6. DOCKER BUILD
+        // 7. DOCKER BUILD
         // ==========================================
         stage('Docker Build') {
             steps {
@@ -141,7 +181,7 @@ stage('Hadolint') {
         }
 
         // ==========================================
-        // 7. SECURITY SCANS
+        // 8. SECURITY SCANS
         // ==========================================
         stage('Security Scans') {
             parallel {
@@ -232,7 +272,7 @@ stage('Hadolint') {
         }
 
         // ==========================================
-        // 8. SBOM GENERATION
+        // 9. SBOM GENERATION
         // ==========================================
         stage('SBOM Generation') {
             steps {
@@ -254,7 +294,7 @@ stage('Hadolint') {
         }
 
         // ==========================================
-        // 9. PUSH TO DOCKER HUB
+        // 10. PUSH TO DOCKER HUB
         // ==========================================
         stage('Push to Docker Hub') {
             when {
@@ -299,7 +339,7 @@ stage('Hadolint') {
         }
 
         // ==========================================
-        // 10. DEPLOY TO OVH VPS
+        // 11. DEPLOY TO OVH VPS
         // ==========================================
         stage('Deploy to OVH VPS') {
             when {
@@ -334,7 +374,7 @@ stage('Hadolint') {
                             -o StrictHostKeyChecking=yes \
                             -o UserKnownHostsFile="$KNOWN_HOSTS" \
                             "$SSH_USER@$VPS_HOST" \
-                            "DOCKERHUB_REPO='$DOCKERHUB_REPO' IMAGE_TAG='$IMAGE_TAG' VPS_CONTAINER='$VPS_CONTAINER' bash -s" <<'REMOTE_SCRIPT'
+                            "DOCKERHUB_REPO='$DOCKERHUB_REPO' IMAGE_TAG='$IMAGE_TAG' VPS_CONTAINER='$VPS_CONTAINER' APP_PORT='$APP_PORT' HOST_PORT='$HOST_PORT' bash -s" <<'REMOTE_SCRIPT'
 
 set -e
 
@@ -351,13 +391,29 @@ echo "Démarrage du nouveau conteneur..."
 docker run -d \
     --name "${VPS_CONTAINER}" \
     --restart unless-stopped \
+    -p "${HOST_PORT}:${APP_PORT}" \
     "${DOCKERHUB_REPO}:${IMAGE_TAG}"
 
-echo "Déploiement terminé."
+echo "Vérification de l'application (healthcheck)..."
 
-echo "Vérification du conteneur..."
+for i in $(seq 1 15); do
+    if curl -fsS "http://localhost:${HOST_PORT}/health" > /dev/null; then
+        echo "Application disponible sur le port ${HOST_PORT}."
+        break
+    fi
+    if [ "$i" -eq 15 ]; then
+        echo "ERREUR : l'application ne répond pas."
+        docker logs --tail 50 "${VPS_CONTAINER}"
+        exit 1
+    fi
+    sleep 2
+done
 
 docker ps --filter "name=${VPS_CONTAINER}"
+
+echo "Nettoyage des anciennes images..."
+
+docker image prune -f > /dev/null
 
 REMOTE_SCRIPT
 
@@ -374,6 +430,9 @@ REMOTE_SCRIPT
     post {
 
         always {
+            archiveArtifacts artifacts: 'coverage.xml,hadolint-report.json,trivy-report.json,sbom.cyclonedx.json',
+                             allowEmptyArchive: true
+
             script {
                 if (env.FULL_IMAGE) {
                     sh '''
