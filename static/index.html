@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calculatrice</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh;
+      display: flex; align-items: center; justify-content: center;
+      font-family: "Segoe UI", Arial, sans-serif;
+      background: #eceff3; color: #1f2933;
+    }
+    .calc {
+      width: 320px; background: #fff; border: 1px solid #cfd6de;
+      border-radius: 8px; padding: 20px;
+      box-shadow: 0 4px 16px rgba(0,0,0,.08);
+    }
+    h1 { margin: 0 0 16px; font-size: 18px; color: #1b2a4a; }
+    .display {
+      background: #1b2a4a; color: #fff; border-radius: 6px;
+      padding: 12px 14px; margin-bottom: 14px; text-align: right;
+    }
+    .expr { font-size: 13px; color: #a9b6cc; min-height: 18px; }
+    .value { font-size: 30px; font-weight: 600; word-break: break-all; }
+    .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    button {
+      height: 52px; border: 1px solid #cfd6de; border-radius: 6px;
+      background: #f7f8fa; font-size: 18px; cursor: pointer; color: #1f2933;
+    }
+    button:hover { background: #e6e9ee; }
+    button.op { background: #dfe5ef; color: #1b2a4a; font-weight: 600; }
+    button.eq { background: #1b2a4a; color: #fff; grid-column: span 2; }
+    button.eq:hover { background: #26395f; }
+    button.clr { background: #5b6573; color: #fff; }
+    .error { color: #b42318; font-size: 13px; min-height: 18px; margin-top: 10px; }
+    footer { margin-top: 12px; font-size: 12px; color: #6b7685; text-align: center; }
+    footer a { color: #1b2a4a; }
+  </style>
+</head>
+<body>
+  <div class="calc">
+    <h1>Calculatrice</h1>
+    <div class="display">
+      <div class="expr" id="expr"></div>
+      <div class="value" id="value">0</div>
+    </div>
+    <div class="keys">
+      <button class="clr" data-action="clear">C</button>
+      <button data-action="back">&larr;</button>
+      <button data-action="sign">&plusmn;</button>
+      <button class="op" data-op="divide">&divide;</button>
+
+      <button data-num="7">7</button><button data-num="8">8</button>
+      <button data-num="9">9</button>
+      <button class="op" data-op="multiply">&times;</button>
+
+      <button data-num="4">4</button><button data-num="5">5</button>
+      <button data-num="6">6</button>
+      <button class="op" data-op="subtract">&minus;</button>
+
+      <button data-num="1">1</button><button data-num="2">2</button>
+      <button data-num="3">3</button>
+      <button class="op" data-op="add">+</button>
+
+      <button data-num="0">0</button>
+      <button data-num=".">.</button>
+      <button class="eq" data-action="equals">=</button>
+    </div>
+    <div class="error" id="error"></div>
+    <footer>API : <a href="/docs">/docs</a></footer>
+  </div>
+
+  <script>
+    const SYMBOLS = { add: "+", subtract: "−", multiply: "×", divide: "÷" };
+    const valueEl = document.getElementById("value");
+    const exprEl = document.getElementById("expr");
+    const errorEl = document.getElementById("error");
+
+    let current = "0", first = null, operation = null, resetNext = false;
+
+    function render() {
+      valueEl.textContent = current;
+      exprEl.textContent = first !== null ? `${first} ${SYMBOLS[operation]}` : "";
+    }
+
+    function inputNumber(n) {
+      errorEl.textContent = "";
+      if (resetNext) { current = "0"; resetNext = false; }
+      if (n === "." && current.includes(".")) return;
+      current = (current === "0" && n !== ".") ? n : current + n;
+      render();
+    }
+
+    async function calculate() {
+      if (first === null || operation === null) return;
+      try {
+        const res = await fetch("/api/calculate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ a: parseFloat(first), b: parseFloat(current), operation })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Erreur");
+        current = String(Number(data.result.toPrecision(12)));
+      } catch (e) {
+        errorEl.textContent = e.message;
+        current = "0";
+      }
+      first = null; operation = null; resetNext = true;
+      render();
+    }
+
+    async function chooseOperation(op) {
+      errorEl.textContent = "";
+      if (first !== null && !resetNext) await calculate();
+      first = current; operation = op; resetNext = true;
+      render();
+    }
+
+    document.querySelector(".keys").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.dataset.num) inputNumber(b.dataset.num);
+      else if (b.dataset.op) chooseOperation(b.dataset.op);
+      else switch (b.dataset.action) {
+        case "clear": current = "0"; first = null; operation = null; errorEl.textContent = ""; render(); break;
+        case "back": current = current.length > 1 ? current.slice(0, -1) : "0"; render(); break;
+        case "sign": current = current.startsWith("-") ? current.slice(1) : (current === "0" ? "0" : "-" + current); render(); break;
+        case "equals": calculate(); break;
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (/^[0-9.]$/.test(e.key)) inputNumber(e.key);
+      else if (e.key === "+") chooseOperation("add");
+      else if (e.key === "-") chooseOperation("subtract");
+      else if (e.key === "*") chooseOperation("multiply");
+      else if (e.key === "/") { e.preventDefault(); chooseOperation("divide"); }
+      else if (e.key === "Enter" || e.key === "=") calculate();
+      else if (e.key === "Escape") { current = "0"; first = null; operation = null; render(); }
+      else if (e.key === "Backspace") { current = current.length > 1 ? current.slice(0, -1) : "0"; render(); }
+    });
+  </script>
+</body>
+</html>
