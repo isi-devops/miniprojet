@@ -1,26 +1,24 @@
-
-# Image Python légère basée sur Debian
 FROM python:3.12-slim
 
-# Met à jour libzstd1 avec une version corrigée et fixée
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-       libzstd1=1.5.7+dfsg-1+deb13u1 \
-    && rm -rf /var/lib/apt/lists/*
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
-# Définit le répertoire de travail
 WORKDIR /app
 
-# Crée un utilisateur non privilégié avec UID/GID fixes
-RUN groupadd --gid 10001 appuser \
-    && useradd --uid 10001 --gid 10001 \
-       --no-create-home --shell /usr/sbin/nologin appuser
+# Utilisateur non-root
+RUN groupadd --system app && useradd --system --gid app --no-create-home app
 
-# Copie le fichier Python avec les bonnes permissions
-COPY --chown=10001:10001 calculator.py .
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
-# Utilise un utilisateur non-root
-USER 10001:10001
+COPY calculator.py app.py ./
+COPY static/ ./static/
 
-# Définit la commande de démarrage
-CMD ["python", "calculator.py"]
+USER app
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
