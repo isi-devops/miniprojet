@@ -24,7 +24,7 @@ pipeline {
 
         // Port de l'application dans le conteneur / port exposé sur la VPS
         APP_PORT  = '8000'
-        HOST_PORT = '80'
+        HOST_PORT = '8090'
 
         // Image Python utilisée pour les tests
         PYTHON_IMAGE = 'python:3.12-slim'
